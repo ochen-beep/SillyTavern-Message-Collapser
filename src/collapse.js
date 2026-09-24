@@ -143,25 +143,46 @@ function processMessages($messages, chatId) {
 
 // ── Observer ──
 
-// Adds arrows to freshly rendered messages (streaming, chat switch).
-// Coalesces all addedNodes of a tick into one flush via queueMicrotask —
-// a full chat rebuild is one batch, not N callbacks.
+// Two observers, one pending set. The childList observer adds arrows to
+// freshly rendered messages (streaming, chat switch); the is_system observer
+// re-evaluates messages whose prompt-hidden state changed (/hide, /unhide,
+// the eye icon — ST fires no event for hiding, hideChatMessageRange only
+// rewrites the attribute on existing nodes). Both coalesce into a single
+// flush per tick via queueMicrotask — a full chat rebuild is one batch,
+// not N callbacks.
 //
 // NOTE: on a chat switch nodes arrive both via the MutationObserver and are
 // processed synchronously in onChatChanged(). onChatChanged resets the
-// pending set, otherwise the same nodes would run through _flushNewNodes a
-// second time (double work on long chats). The Set deduplicates nodes that
+// pending set, otherwise the same nodes would run through _flushPendingNodes
+// a second time (double work on long chats). The Set deduplicates nodes that
 // arrive in several mutations.
 
 let _collapserObserver = null;
-let _pendingNewNodes = new Set();
+let _hiddenStateObserver = null;
+let _pendingNodes = new Set();
 let _flushScheduled = false;
 
-function _flushNewNodes() {
+// childList records carry the .mes node in addedNodes; attribute records
+// carry it as mutation.target. Guarded here once: with subtree on, non-.mes
+// descendants would otherwise slip into the set.
+function _queueMessageNode(node) {
+    if (node.nodeType === 1 && node.classList && node.classList.contains('mes')) {
+        _pendingNodes.add(node);
+    }
+}
+
+function _scheduleFlush() {
+    if (_pendingNodes.size > 0 && !_flushScheduled) {
+        _flushScheduled = true;
+        queueMicrotask(_flushPendingNodes);
+    }
+}
+
+function _flushPendingNodes() {
     _flushScheduled = false;
-    if (_pendingNewNodes.size === 0) return;
-    const nodes = _pendingNewNodes;
-    _pendingNewNodes = new Set();
+    if (_pendingNodes.size === 0) return;
+    const nodes = _pendingNodes;
+    _pendingNodes = new Set();
     const chatId = getCurrentChatId();
     for (const node of nodes) {
         const $message = $(node);
@@ -177,17 +198,26 @@ export function startObserver() {
     _collapserObserver = new MutationObserver((mutations) => {
         for (const mutation of mutations) {
             for (const node of mutation.addedNodes) {
-                if (node.nodeType === 1 && node.classList && node.classList.contains('mes')) {
-                    _pendingNewNodes.add(node);
-                }
+                _queueMessageNode(node);
             }
         }
-        if (_pendingNewNodes.size > 0 && !_flushScheduled) {
-            _flushScheduled = true;
-            queueMicrotask(_flushNewNodes);
-        }
+        _scheduleFlush();
     });
     _collapserObserver.observe(chat, { childList: true });
+
+    // A separate subtree observer scoped to is_system flips only:
+    // attributeFilter is applied by the browser itself, so this stays silent
+    // for streaming text updates and for this extension's own class/aria
+    // writes (applying the collapsed state cannot feed back into it), and
+    // childList stays off here so the render-path semantics of the childList
+    // observer above are unchanged.
+    _hiddenStateObserver = new MutationObserver((mutations) => {
+        for (const mutation of mutations) {
+            _queueMessageNode(mutation.target);
+        }
+        _scheduleFlush();
+    });
+    _hiddenStateObserver.observe(chat, { attributes: true, attributeFilter: ['is_system'], subtree: true });
 }
 
 function stopObserver() {
@@ -195,7 +225,11 @@ function stopObserver() {
         _collapserObserver.disconnect();
         _collapserObserver = null;
     }
-    _pendingNewNodes = new Set();
+    if (_hiddenStateObserver) {
+        _hiddenStateObserver.disconnect();
+        _hiddenStateObserver = null;
+    }
+    _pendingNodes = new Set();
     _flushScheduled = false;
 }
 
@@ -233,7 +267,12 @@ export function handleArrowKeydown(event) {
 
 /** Toggle a specific message by mesid. Used by /mc-toggle. */
 export function toggleMessageByMesId(mesId) {
-    const $message = $(`.mes[mesid="${mesId}"]`);
+    // No-op while the master toggle is off (slash commands stay registered).
+    if (!getSettings()?.isEnabled) {
+        toastr.info(tr('Message Collapser is disabled — enable it in the Extensions panel.', 'mc.toast.disabled'));
+        return;
+    }
+    const $message = $(`#chat .mes[mesid="${mesId}"]`);
     if ($message.length === 0) {
         toastr.warning(tr('Message with mesid {mesId} not found.', 'mc.toast.messageNotFound', { mesId }));
         return;
@@ -263,10 +302,12 @@ export function onChatChanged() {
 
     // The synchronous pass already covers every current .mes; drop the
     // observer queue or the same nodes would flush a second time.
-    _pendingNewNodes = new Set();
+    _pendingNodes = new Set();
     _flushScheduled = false;
 
-    processMessages($('.mes'), chatId);
+    // Scoped to #chat: ST keeps a .mes copy in #message_template (outside the
+    // chat) that must not get arrows or collapsed state.
+    processMessages($('#chat .mes'), chatId);
 }
 
 // Chat deleted (ST CHAT_DELETED). Drop the saved collapse state of the

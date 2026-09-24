@@ -22,10 +22,21 @@ function getStableMessageKey(mesElement) {
     return getStableMessageKeyFromState(getCtx().chat, mesElement);
 }
 
+// Master-toggle gate for the programmatic entry points (panel buttons are
+// unreachable while the panel is dimmed, but slash commands stay registered
+// and must be no-ops while disabled).
+function ensureEnabled() {
+    if (getSettings()?.isEnabled) return true;
+    toastr.info(tr('Message Collapser is disabled — enable it in the Extensions panel.', 'mc.toast.disabled'));
+    return false;
+}
+
 // ── Prompt-hidden messages ──
 
 function setHiddenMessagesCollapsed(collapsed) {
-    const $hidden = $('.mes').filter(function () {
+    // Scoped to #chat: ST keeps a .mes copy in #message_template (outside the
+    // chat) that must not be processed or counted.
+    const $hidden = $('#chat .mes').filter(function () {
         return isMessageHiddenFromPrompt(this);
     });
     if ($hidden.length === 0) {
@@ -53,16 +64,22 @@ function setHiddenMessagesCollapsed(collapsed) {
         }
     }
 
-    toastr.success(tr('{count} hidden message collapsed.|{count} hidden messages collapsed.', 'mc.toast.hiddenCollapsed', { count: $hidden.length }));
+    if (collapsed) {
+        toastr.success(tr('{count} hidden message collapsed.|{count} hidden messages collapsed.', 'mc.toast.hiddenCollapsed', { count: $hidden.length }));
+    } else {
+        toastr.success(tr('{count} hidden message expanded.|{count} hidden messages expanded.', 'mc.toast.hiddenExpanded', { count: $hidden.length }));
+    }
 }
 
 /** Collapse every prompt-hidden (is_system) message. */
 export function handleCollapseHiddenClick() {
+    if (!ensureEnabled()) return;
     setHiddenMessagesCollapsed(true);
 }
 
 /** Expand every prompt-hidden (is_system) message. */
 export function handleExpandHiddenClick() {
+    if (!ensureEnabled()) return;
     setHiddenMessagesCollapsed(false);
 }
 
@@ -79,7 +96,7 @@ function isMessageSender(mesElement, senderType) {
 }
 
 function setMessagesBySenderCollapsed(senderType, collapsed) {
-    const $matches = $('.mes').filter(function () {
+    const $matches = $('#chat .mes').filter(function () {
         return isMessageSender(this, senderType);
     });
     if ($matches.length === 0) {
@@ -112,24 +129,33 @@ function setMessagesBySenderCollapsed(senderType, collapsed) {
         }
     }
 
-    toastr.success(tr(
-        '{count} message from sender {sender} collapsed.|{count} messages from sender {sender} collapsed.',
-        'mc.toast.senderCollapsed',
-        { count: $matches.length, sender: senderType },
-    ));
+    if (collapsed) {
+        toastr.success(tr(
+            '{count} message from sender {sender} collapsed.|{count} messages from sender {sender} collapsed.',
+            'mc.toast.senderCollapsed',
+            { count: $matches.length, sender: senderType },
+        ));
+    } else {
+        toastr.success(tr(
+            '{count} message from sender {sender} expanded.|{count} messages from sender {sender} expanded.',
+            'mc.toast.senderExpanded',
+            { count: $matches.length, sender: senderType },
+        ));
+    }
 }
 
-export function handleCollapseUserClick()      { setMessagesBySenderCollapsed('user', true); }
-export function handleExpandUserClick()        { setMessagesBySenderCollapsed('user', false); }
-export function handleCollapseCharacterClick() { setMessagesBySenderCollapsed('character', true); }
-export function handleExpandCharacterClick()   { setMessagesBySenderCollapsed('character', false); }
-export function handleCollapseSystemClick()    { setMessagesBySenderCollapsed('system', true); }
-export function handleExpandSystemClick()      { setMessagesBySenderCollapsed('system', false); }
+export function handleCollapseUserClick()      { if (ensureEnabled()) setMessagesBySenderCollapsed('user', true); }
+export function handleExpandUserClick()        { if (ensureEnabled()) setMessagesBySenderCollapsed('user', false); }
+export function handleCollapseCharacterClick() { if (ensureEnabled()) setMessagesBySenderCollapsed('character', true); }
+export function handleExpandCharacterClick()   { if (ensureEnabled()) setMessagesBySenderCollapsed('character', false); }
+export function handleCollapseSystemClick()    { if (ensureEnabled()) setMessagesBySenderCollapsed('system', true); }
+export function handleExpandSystemClick()      { if (ensureEnabled()) setMessagesBySenderCollapsed('system', false); }
 
 // ── Expand all / collapse all ──
 
 export function handleExpandAllClick() {
-    const $collapsed = $('.mes').filter('.' + collapsedClass);
+    if (!ensureEnabled()) return;
+    const $collapsed = $('#chat .mes').filter('.' + collapsedClass);
     $collapsed.each(function () {
         applyCollapsedState($(this), ensureArrow($(this)), false);
     });
@@ -151,7 +177,8 @@ export function handleExpandAllClick() {
 }
 
 export function handleCollapseAllClick() {
-    const $messages = $('.mes');
+    if (!ensureEnabled()) return;
+    const $messages = $('#chat .mes');
     const collapsedMap = {};
     let changed = 0;
 
