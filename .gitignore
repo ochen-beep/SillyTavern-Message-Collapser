@@ -3,3 +3,5 @@ node_modules/
 Thumbs.db
 desktop.ini
 *.log
+.DS_Store
+gui-test-screenshots/
