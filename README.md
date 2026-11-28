@@ -1,6 +1,6 @@
 # Message Collapser
 
-A [SillyTavern](https://docs.sillytavern.app/) extension that adds a collapse toggle to every message's action bar — next to edit, copy, and the other buttons. Collapsed messages hide their text (or show a short preview), and the choice survives reloads.
+A [SillyTavern](https://docs.sillytavern.app/) extension that adds a collapse toggle to every message's action bar — next to edit, copy, and the other buttons. Collapsed messages hide their content (or show a short preview), and the choice survives reloads.
 
 **English** · [Русский](USER_GUIDE.md)
 
