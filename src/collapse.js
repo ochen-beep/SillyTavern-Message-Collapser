@@ -265,6 +265,38 @@ export function handleArrowKeydown(event) {
     if ($message.length) toggleMessage($message);
 }
 
+// ST opens the message editor by appending the textarea INSIDE .mes_text
+// (messageEdit in script.js) — on a collapsed message it would be invisible
+// yet focused (blind typing; the Escape handler's :visible check fails too).
+// ST leaves no "editing" marker class on .mes, so CSS alone cannot exempt edit
+// mode: expanding the message for the duration of the edit is the only
+// reliable fix. messageEdit() has exactly one entry point — the delegated
+// click on .mes_edit — so this handler covers it all.
+// Persistence is intentionally skipped: the expansion lasts exactly as long as
+// the editor is open, and onMessageUpdated (MESSAGE_UPDATED fires when the
+// editor closes, both cancel and done) re-applies the pipeline decision.
+function handleEditClick(event) {
+    const $message = $(event.target).closest('.mes');
+    if ($message.length && $message.hasClass(collapsedClass)) {
+        applyCollapsedState($message, $message.find('.' + arrowClass).first(), false);
+    }
+}
+
+// Editor closed (ST MESSAGE_UPDATED, emitted by messageEditCancel and
+// messageEditDone after the message has been re-rendered). Re-apply the
+// decision so a message auto-expanded for the edit returns to its rule-based
+// state: manually/auto collapsed messages fold back, expanded ones stay.
+// The #curEditTextarea guard makes this a no-op if some other extension emits
+// MESSAGE_UPDATED mid-edit (ST itself emits only after removing the editor).
+// Idempotent for anything else — it just re-applies the pipeline state.
+export function onMessageUpdated(mesId) {
+    if (!getSettings()?.isEnabled) return;
+    const $message = $(`#chat .mes[mesid="${mesId}"]`);
+    if ($message.length === 0 || $message.find('#curEditTextarea').length > 0) return;
+    const $arrow = ensureArrow($message);
+    applyCollapsedState($message, $arrow, shouldCollapseMessage($message[0], getCurrentChatId()));
+}
+
 /** Toggle a specific message by mesid. Used by /mc-toggle. */
 export function toggleMessageByMesId(mesId) {
     // No-op while the master toggle is off (slash commands stay registered).
@@ -334,15 +366,18 @@ export function onChatDeleted(chatId) {
 
 // ── Teardown ──
 
-// Delegated document handlers for the collapse arrows (click + keyboard).
-// Idempotent: .off(ns) before .on(ns). Called from init and again on every
-// master-toggle re-enable — destroy() wipes them via $(document).off(ns),
-// so binding only at init would leave arrow clicks dead after off→on.
+// Delegated document handlers for the collapse arrows and the ST edit button
+// (click + keyboard). Idempotent: .off(ns) before .on(ns). Called from init
+// and again on every master-toggle re-enable — destroy() wipes them via
+// $(document).off(ns), so binding only at init would leave arrow clicks dead
+// after off→on.
 export function bindArrowHandlers() {
     $(document).off('click' + eventNamespace, '.' + arrowClass)
                .on('click' + eventNamespace, '.' + arrowClass, handleArrowClick);
     $(document).off('keydown' + eventNamespace, '.' + arrowClass)
                .on('keydown' + eventNamespace, '.' + arrowClass, handleArrowKeydown);
+    $(document).off('click' + eventNamespace, '.mes_edit')
+               .on('click' + eventNamespace, '.mes_edit', handleEditClick);
 }
 
 // Removing the extension: strip arrows and expand everything. Collapsed state

@@ -9,7 +9,7 @@ import { MODULE_NAME, LEGACY_MODULE_NAME, getCtx, getSettings, saveSettings, tra
 import { migrateSettingsKey } from './src/state.js';
 import { tr } from './src/i18n.js';
 import { mountSettingsPanel, unmountSettingsPanel } from './src/settings.js';
-import { startObserver, onChatChanged, onChatDeleted, bindArrowHandlers, destroy } from './src/collapse.js';
+import { startObserver, onChatChanged, onChatDeleted, onMessageUpdated, bindArrowHandlers, destroy } from './src/collapse.js';
 import { registerSlashCommands } from './src/slash-commands.js';
 
 // ── Lifecycle Hooks ──
@@ -54,6 +54,10 @@ async function init() {
     eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
     eventSource.removeListener(event_types.CHAT_DELETED, onChatDeleted);
     eventSource.on(event_types.CHAT_DELETED, onChatDeleted);
+    // Editor close hook: re-applies the collapse decision after the message
+    // was auto-expanded for editing (see handleEditClick in collapse.js).
+    eventSource.removeListener(event_types.MESSAGE_UPDATED, onMessageUpdated);
+    eventSource.on(event_types.MESSAGE_UPDATED, onMessageUpdated);
 
     registerSlashCommands();
 }
@@ -65,6 +69,7 @@ function cleanup() {
         const { eventSource, event_types } = getCtx();
         eventSource?.removeListener(event_types.CHAT_CHANGED, onChatChanged);
         eventSource?.removeListener(event_types.CHAT_DELETED, onChatDeleted);
+        eventSource?.removeListener(event_types.MESSAGE_UPDATED, onMessageUpdated);
     } catch { /* context gone — nothing to unsubscribe */ }
     destroy();
     unmountSettingsPanel();

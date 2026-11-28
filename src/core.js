@@ -38,9 +38,10 @@ export const previewClass = 'message-collapser-preview';
 // is a single .off(namespace) and re-init never doubles listeners.
 export const eventNamespace = '.mc';
 
-// Collapsed-state source of truth is the CSS class (see style.css,
-// .message-collapser-message-collapsed .mes_text { display:none !important }).
-// No inline .hide()/.show(): the class is enough and avoids :visible reads.
+// Collapsed-state source of truth is the CSS class (the display:none rules
+// for .message-collapser-message-collapsed in style.css fold every content
+// block inside .mes_block). No inline .hide()/.show(): the class is enough
+// and avoids :visible reads.
 
 /** SillyTavern context accessor. */
 export function getCtx() {

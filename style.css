@@ -41,14 +41,29 @@
     color: var(--mc-accent);
 }
 
-/* Hide the message text (collapsed state, default).
-   .TH-streaming is the JS-Slash-Runner host container (streaming render):
-   it is inserted as a sibling of .mes_text, so without this selector the
+/* Fold the entire message content (collapsed state): only the .ch_name
+   header stays visible, forming the "plaque". ST keeps every content block
+   as a sibling of .mes_text inside .mes_block (#message_template,
+   public/index.html), so each one is hidden separately.
+   .TH-streaming is the JS-Slash-Runner host container (streaming render): it
+   is inserted as a sibling of .mes_text, so without this selector the
    artifact iframe stays visible inside a collapsed message. When
    JS-Slash-Runner is absent or streaming render is off, the selector simply
-   matches nothing. */
+   matches nothing.
+   .mes_reasoning_details is the reasoning plaque: ST itself hides it the same
+   way when a message has no reasoning (.mes:not(.reasoning)
+   .mes_reasoning_details), so this cannot conflict with ST's own control.
+   .mes_media_wrapper / .mes_file_wrapper hold attached media and files
+   (appendMediaToMessage); .mes_bias holds the per-message /bias display.
+   Hiding is display-only: the [open] attribute on the reasoning details,
+   media playback state and event handlers all survive, so expanding
+   restores everything exactly as it was. */
 .message-collapser-message-collapsed .mes_text,
-.message-collapser-message-collapsed .TH-streaming {
+.message-collapser-message-collapsed .TH-streaming,
+.message-collapser-message-collapsed .mes_reasoning_details,
+.message-collapser-message-collapsed .mes_media_wrapper,
+.message-collapser-message-collapsed .mes_file_wrapper,
+.message-collapser-message-collapsed .mes_bias {
     display: none !important;
 }
 
