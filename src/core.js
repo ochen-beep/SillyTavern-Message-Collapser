@@ -48,6 +48,12 @@ export function getCtx() {
     return SillyTavern.getContext();
 }
 
+/** Current chat id via ST's live getter (context.chatId is a snapshot). */
+export function getCurrentChatId() {
+    const ctx = getCtx();
+    return ctx?.getCurrentChatId?.() ?? ctx?.chatId ?? null;
+}
+
 // ── Settings ──
 
 // Single access point to the extension settings with default-key backfill.

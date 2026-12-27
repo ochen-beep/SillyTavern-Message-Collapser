@@ -168,8 +168,11 @@ export async function mountSettingsPanel() {
     }
 
     _settingsPanelLoaded = true;
-    syncSettingsUi(getSettings());
-    migrateLegacyCollapsedState(getSettings().collapsedMessages);
+    const settings = getSettings();
+    syncSettingsUi(settings);
+    if (migrateLegacyCollapsedState(settings.collapsedMessages)) {
+        saveSettings();
+    }
     bindSettingsHandlers();
 }
 

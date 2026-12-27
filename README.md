@@ -1,6 +1,6 @@
 # Message Collapser
 
-A [SillyTavern](https://docs.sillytavern.app/) extension that adds a collapse toggle to every message's action bar — next to edit, copy, and the other buttons. Collapsed messages hide their content (or show a short preview), and the choice survives reloads.
+A [SillyTavern](https://docs.sillytavern.app/) extension that adds a collapse toggle to every regular message's action bar — next to edit, copy, and the other buttons. Collapsed messages hide their content (or show a short preview), and the choice survives reloads.
 
 **English** · [Русский](USER_GUIDE.md)
 
@@ -8,14 +8,14 @@ A [SillyTavern](https://docs.sillytavern.app/) extension that adds a collapse to
 
 ## Features
 
-- **Chevron button on every message** — click it to collapse or expand the message. Works from the keyboard too: `Tab` to reach the button, `Enter` or `Space` to press it.
+- **Chevron button on every regular message** — click it to collapse or expand the message. Works from the keyboard too: `Tab` to reach the button, `Enter` or `Space` to press it.
 - **Two display modes** — a collapsed message can hide completely or show a few preview lines (1–10, your choice).
 - **Auto-collapse** (optional):
   - messages hidden from the prompt (eye icon) collapse on their own;
   - collapse messages longer than a set number of characters;
   - collapse messages that are too far from the end of the chat.
 - **Bulk actions** — collapse or expand everything at once, only prompt-hidden messages, or all messages of a sender (user / character / system). Available as buttons in the settings panel and as slash commands.
-- **Everything is remembered** — manual collapse and expand is saved per chat and restored on reload.
+- **Everything is remembered** — manual collapse and expand is saved per chat and restored on reload, including across swipes, deletions and reordering.
 - **Master toggle** — turn the extension off without uninstalling it.
 - **English and Russian UI.**
 
@@ -39,7 +39,7 @@ A [SillyTavern](https://docs.sillytavern.app/) extension that adds a collapse to
 ## Usage
 
 1. Open the **Message Collapser** block in the **Extensions** panel and enable it.
-2. Click the chevron on any message to collapse or expand it.
+2. Click the chevron on any regular message to collapse or expand it.
 3. Under **View**, pick how collapsed messages look: hidden completely, or showing a few preview lines.
 4. Under **Automation**, decide what collapses on its own: prompt-hidden messages (on by default), long messages, old messages — or nothing.
 5. Under **Manual control**, use the Collapse / Expand buttons for bulk actions.
@@ -54,7 +54,8 @@ Aliases: `/mcc`, `/mce`, `/mct`.
 
 ## Good to know
 
-- Manual collapse and expand is remembered per chat. It stays attached to the right message even if you delete or reorder other messages.
+- Manual collapse and expand is remembered per chat. It stays attached to the right message even if you swipe it, delete or reorder other messages.
+- Service records — compact system notes, tool calls, comments and SillyTavern System pages — are left untouched: SillyTavern marks them with the same `is_system` flag as prompt-hidden replies, but they are not regular chat messages.
 - While **Automation → Auto-collapse hidden from prompt** is on, the eye icon governs those messages: hiding one collapses it immediately (and on every chat load), and expanding it by hand is temporary. Turn the toggle off if you prefer to manage such messages yourself.
 - If a message was collapsed automatically (length/age rule), just expand it by hand — your choice is remembered and it will stay expanded.
 - A detailed Russian guide is available in [USER_GUIDE.md](USER_GUIDE.md).

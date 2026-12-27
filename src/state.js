@@ -4,7 +4,7 @@
  * Pure collapse-state logic, isolated from SillyTavern and the DOM: every
  * dependency (extension_settings, chat array, DOM element) is passed in as an
  * argument. Keeping this module dependency-free makes the persistence rules
- * (stable keys, manual-over-auto priority, migrations) reviewable in one place.
+ * (keys, manual-over-auto priority, migrations) reviewable in one place.
  */
 
 export const defaultSettings = Object.freeze({
@@ -28,30 +28,73 @@ export const defaultSettings = Object.freeze({
  */
 export function buildSettings(extensionSettings, moduleName) {
     if (!extensionSettings[moduleName]) {
-        extensionSettings[moduleName] = { ...defaultSettings };
+        extensionSettings[moduleName] = structuredClone(defaultSettings);
     }
     const settings = extensionSettings[moduleName];
     for (const key of Object.keys(defaultSettings)) {
         if (settings[key] === undefined) {
-            settings[key] = defaultSettings[key];
+            // Clone defaults: collapsedMessages/manuallyExpandedMessages must not
+            // be shared between fresh settings objects (or with defaultSettings).
+            settings[key] = structuredClone(defaultSettings[key]);
         }
     }
     return settings;
 }
 
+function toDateKey(value) {
+    return value === undefined || value === null || value === '' ? null : String(value);
+}
+
 /**
- * Stable per-message key derived from send_date.
- * mesElement — a .mes node carrying the mesid attribute; chat — ST chat array.
- * @param {any[]} chat
- * @param {HTMLElement} mesElement
- * @returns {string | null}
+ * All persistent keys for one chat message.
+ * ST swaps `message.send_date` with the active swipe (`syncSwipeToMes`), so a
+ * single send_date is not a stable message ID. Persist every swipe variant's
+ * date; the first swipe's date stays available while that swipe exists.
+ * @param {any} message
+ * @returns {string[]}
  */
-export function getStableMessageKey(chat, mesElement) {
-    const mesId = parseInt(mesElement.getAttribute('mesid'));
-    if (isNaN(mesId)) return null;
-    const message = chat?.[mesId];
-    const sendDate = message?.send_date;
-    return sendDate ? String(sendDate) : null;
+export function getMessageKeysFromMessage(message) {
+    const keys = [];
+    const add = (value) => {
+        const key = toDateKey(value);
+        if (key && !keys.includes(key)) keys.push(key);
+    };
+    if (Array.isArray(message?.swipe_info)) {
+        for (const info of message.swipe_info) add(info?.send_date);
+    }
+    add(message?.send_date);
+    return keys;
+}
+
+/**
+ * Keys for the message referenced by a `.mes` element's mesid attribute.
+ * @param {any[]} chat
+ * @param {{ getAttribute?: (name: string) => string | null } | null} mesElement
+ * @returns {string[]}
+ */
+export function getMessageKeys(chat, mesElement) {
+    const mesId = parseInt(mesElement?.getAttribute?.('mesid'));
+    if (isNaN(mesId)) return [];
+    return getMessageKeysFromMessage(chat?.[mesId]);
+}
+
+/**
+ * Whether a chat message is a regular message the extension may fold.
+ * ST sets is_system=true on hidden replies AND on service records: tool-call
+ * entries, compact /comment notes, and SillyTavern System pages. Those have no
+ * usable action bar (smallSysMes hides .ch_name) or are not chat replies.
+ * @param {any} message
+ * @returns {boolean}
+ */
+export function isEligibleChatMessage(message) {
+    if (!message) return false;
+    if (message.name === 'SillyTavern System') return false;
+    const extra = message.extra;
+    if (!extra || typeof extra !== 'object') return true;
+    if (extra.isSmallSys === true) return false;
+    if (extra.type === 'comment') return false;
+    if (Array.isArray(extra.tool_invocations)) return false;
+    return true;
 }
 
 /**
@@ -124,8 +167,8 @@ export function saveManualToggleState(settings, chatId, key, collapsed) {
 
 /**
  * Atomically toggle the manual state of a set of messages (collapse/expand by
- * sender). Returns true when at least one key changed. Skips null/empty keys
- * and never touches other chats.
+ * sender, or one message with all its swipe keys). Returns true when at least
+ * one key changed. Skips null/empty keys and never touches other chats.
  *
  * Priority invariant of shouldCollapseMessage (collapsed > expanded): on
  * expand the key MUST leave collapsedMessages, or the next onChatChanged
@@ -159,6 +202,24 @@ export function clearManualStateForChat(settings, chatId) {
     }
     if (settings.manuallyExpandedMessages?.[chatId]) {
         delete settings.manuallyExpandedMessages[chatId];
+        changed = true;
+    }
+    return changed;
+}
+
+/**
+ * Move stored state when ST renames a chat. Existing state under the new name
+ * wins on key conflicts; the old key is removed.
+ * @returns {boolean}
+ */
+export function migrateChatState(settings, oldChatId, newChatId) {
+    if (!settings || !oldChatId || !newChatId || oldChatId === newChatId) return false;
+    let changed = false;
+    for (const field of ['collapsedMessages', 'manuallyExpandedMessages']) {
+        const map = settings[field];
+        if (!map?.[oldChatId]) continue;
+        map[newChatId] = { ...map[oldChatId], ...map[newChatId] };
+        delete map[oldChatId];
         changed = true;
     }
     return changed;
@@ -203,12 +264,11 @@ export function migrateLegacyCollapsedState(collapsedMessages) {
 }
 
 /**
- * Lazy migration of positional keys (mesid) → stable keys (send_date),
+ * Lazy migration of positional keys (mesid) → persistent message keys,
  * per chat. Returns true when this chat was migrated.
  *
- * send_date is a timestamp (a large number), never to be confused with mesid.
  * A mesid is a valid index into chat, hence the 0 <= mesId < chat.length
- * guard — anything else is already a stable key.
+ * guard — anything else is already a persisted key (send_date timestamps).
  * @param {Record<string, any>} collapsedMessages
  * @param {any[]} chat
  * @param {string} chatId
@@ -233,8 +293,8 @@ export function migratePositionalKeysIfNeeded(collapsedMessages, chat, chatId) {
     for (const key in map) {
         if (isPositionalKey(key)) {
             const mesId = parseInt(key);
-            if (chat[mesId]?.send_date) {
-                newMap[String(chat[mesId].send_date)] = true;
+            for (const messageKey of getMessageKeysFromMessage(chat[mesId])) {
+                newMap[messageKey] = true;
             }
         } else {
             newMap[key] = true;

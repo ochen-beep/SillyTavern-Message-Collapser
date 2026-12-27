@@ -7,46 +7,52 @@
  * lifecycle handlers (CHAT_CHANGED / CHAT_DELETED).
  */
 
-import { arrowClass, collapsedClass, previewClass, eventNamespace, getSettings, getCtx, saveSettings, trace } from './core.js';
+import { arrowClass, collapsedClass, previewClass, eventNamespace, getSettings, getCtx, getCurrentChatId, saveSettings, trace } from './core.js';
 import {
-    getStableMessageKey as getStableMessageKeyFromState,
+    getMessageKeys as getMessageKeysFromState,
     isManuallyCollapsed as isManuallyCollapsedFromState,
     isManuallyExpanded as isManuallyExpandedFromState,
-    saveManualToggleState as saveManualToggleStateToState,
+    setMessagesBulkToggle as setMessagesBulkToggleInState,
     migratePositionalKeysIfNeeded as migratePositionalKeysInPlace,
+    migrateChatState,
 } from './state.js';
 import { tr } from './i18n.js';
 
 // ── Settings / key helpers ──
 
-function getCurrentChatId() {
-    return getCtx().chatId ?? null;
+// ST overloads is_system: hidden replies, tool-call records, compact /comment
+// notes and SillyTavern System pages all carry it. Service records either
+// have no visible action bar (smallSysMes hides .ch_name) or are not chat
+// replies, so the extension leaves them alone.
+const ineligibleMessageSelector = '.smallSysMes, .toolCall, [ch_name="SillyTavern System"], [type="comment"]';
+
+export function isMessageEligible(mesElement) {
+    return Boolean(mesElement && typeof mesElement.matches === 'function' && !mesElement.matches(ineligibleMessageSelector));
 }
 
-// Stable message key. mesid is a position in the chat array and drifts on
-// deletion/reordering: removing message #3 silently shifts every collapsed
-// flag below it. send_date is a timestamp ST stamps on message birth
-// (getMessageTimeStamp) and never changes afterwards; unique within a chat.
-// When send_date is unexpectedly missing, return null and DO NOT persist —
-// visual effect only for the current session, no garbage in settings.
-function getStableMessageKey(mesElement) {
-    return getStableMessageKeyFromState(getCtx().chat, mesElement);
+function getMessageKeys(mesElement) {
+    return getMessageKeysFromState(getCtx().chat, mesElement);
 }
 
-function isManuallyCollapsed(chatId, key) {
-    return isManuallyCollapsedFromState(getSettings()?.collapsedMessages, chatId, key);
+function isManuallyCollapsed(chatId, keys) {
+    if (!chatId || keys.length === 0) return false;
+    const collapsed = getSettings()?.collapsedMessages;
+    return keys.some((key) => isManuallyCollapsedFromState(collapsed, chatId, key));
 }
 
-function isManuallyExpanded(chatId, key) {
-    return isManuallyExpandedFromState(getSettings()?.manuallyExpandedMessages, chatId, key);
+function isManuallyExpanded(chatId, keys) {
+    if (!chatId || keys.length === 0) return false;
+    const expanded = getSettings()?.manuallyExpandedMessages;
+    return keys.some((key) => isManuallyExpandedFromState(expanded, chatId, key));
 }
 
-// Persist the manual collapsed/expanded state of one message. Collapse drops
-// the key from manuallyExpandedMessages and expand from collapsedMessages, so
-// a manual choice always overrides auto-collapse.
-function saveManualToggleState(chatId, key, collapsed) {
-    const changed = saveManualToggleStateToState(getSettings(), chatId, key, collapsed);
-    if (changed) saveSettings();
+// Persist a manual toggle for one message. ST swaps send_date per swipe, so
+// every current swipe variant key is stored/cleared together.
+function saveMessageToggleState(chatId, keys, collapsed) {
+    if (!chatId || keys.length === 0) return;
+    if (setMessagesBulkToggleInState(getSettings(), chatId, keys, collapsed)) {
+        saveSettings();
+    }
 }
 
 // ── DOM primitives ──
@@ -123,21 +129,31 @@ function shouldAutoCollapse(mesElement) {
 // 3. Manually expanded — expanded (overrides auto-collapse).
 // 4. Auto-collapse rules.
 function shouldCollapseMessage(mesElement, chatId) {
-    const key = getStableMessageKey(mesElement);
+    if (!isMessageEligible(mesElement)) return false;
+    const keys = getMessageKeys(mesElement);
     if (isMessageHiddenFromPrompt(mesElement)) {
         if (getSettings().autoCollapseHidden) return true;
-        return !!chatId && isManuallyCollapsed(chatId, key);
+        return isManuallyCollapsed(chatId, keys);
     }
-    if (!!chatId && isManuallyCollapsed(chatId, key)) return true;
-    if (!!chatId && isManuallyExpanded(chatId, key)) return false;
+    if (isManuallyCollapsed(chatId, keys)) return true;
+    if (isManuallyExpanded(chatId, keys)) return false;
     return shouldAutoCollapse(mesElement);
+}
+
+function processMessage(mesElement, chatId) {
+    const $message = $(mesElement);
+    if (!isMessageEligible(mesElement)) {
+        $message.removeClass(collapsedClass).removeClass(previewClass);
+        $message.find('.' + arrowClass).remove();
+        return;
+    }
+    const $arrow = ensureArrow($message);
+    applyCollapsedState($message, $arrow, shouldCollapseMessage(mesElement, chatId));
 }
 
 function processMessages($messages, chatId) {
     $messages.each(function () {
-        const $message = $(this);
-        const $arrow = ensureArrow($message);
-        applyCollapsedState($message, $arrow, shouldCollapseMessage(this, chatId));
+        processMessage(this, chatId);
     });
 }
 
@@ -184,10 +200,14 @@ function _flushPendingNodes() {
     const nodes = _pendingNodes;
     _pendingNodes = new Set();
     const chatId = getCurrentChatId();
+    // A new/streaming message changes the distance-from-end of every earlier
+    // row, so the age rule must re-evaluate all rendered messages.
+    if (getSettings().autoCollapseByAge) {
+        processMessages($('#chat .mes'), chatId);
+        return;
+    }
     for (const node of nodes) {
-        const $message = $(node);
-        const $arrow = ensureArrow($message);
-        applyCollapsedState($message, $arrow, shouldCollapseMessage(node, chatId));
+        processMessage(node, chatId);
     }
 }
 
@@ -236,45 +256,48 @@ function stopObserver() {
 // ── Toggle / handlers ──
 
 function toggleMessage($message) {
+    const mesElement = $message[0];
+    if (!isMessageEligible(mesElement)) return;
     const $arrow = $message.find('.' + arrowClass).first();
     const isCollapsed = $message.hasClass(collapsedClass);
     const nowCollapsed = !isCollapsed;
     applyCollapsedState($message, $arrow, nowCollapsed);
 
-    const key = getStableMessageKey($message[0]);
+    const keys = getMessageKeys(mesElement);
     const chatId = getCurrentChatId();
-    if (key && chatId) {
-        saveManualToggleState(chatId, key, nowCollapsed);
+    if (keys.length && chatId) {
+        saveMessageToggleState(chatId, keys, nowCollapsed);
     }
 }
 
-/** Delegated click handler: the target may be the inner <i>, so climb from the closest arrow to the message. */
+/** Chat-scoped click handler: stops the click before ST's document `.mes` handlers (native delete mode). */
 export function handleArrowClick(event) {
-    const $arrow = $(event.target).closest('.' + arrowClass);
-    const $message = $arrow.closest('.mes');
+    const arrow = event.target?.closest?.('.' + arrowClass);
+    if (!arrow) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const $message = $(arrow).closest('.mes');
     if ($message.length) toggleMessage($message);
 }
 
 // Keyboard activation of the arrow (Enter/Space) — accessibility for role=button.
 export function handleArrowKeydown(event) {
     if (event.key !== 'Enter' && event.key !== ' ') return;
-    const $arrow = $(event.target).closest('.' + arrowClass);
-    if (!$arrow.length) return;
+    const arrow = event.target?.closest?.('.' + arrowClass);
+    if (!arrow) return;
     event.preventDefault();
-    const $message = $arrow.closest('.mes');
+    event.stopPropagation();
+    const $message = $(arrow).closest('.mes');
     if ($message.length) toggleMessage($message);
 }
 
 // ST opens the message editor by appending the textarea INSIDE .mes_text
 // (messageEdit in script.js) — on a collapsed message it would be invisible
-// yet focused (blind typing; the Escape handler's :visible check fails too).
-// ST leaves no "editing" marker class on .mes, so CSS alone cannot exempt edit
-// mode: expanding the message for the duration of the edit is the only
-// reliable fix. messageEdit() has exactly one entry point — the delegated
-// click on .mes_edit — so this handler covers it all.
-// Persistence is intentionally skipped: the expansion lasts exactly as long as
-// the editor is open, and onMessageUpdated (MESSAGE_UPDATED fires when the
-// editor closes, both cancel and done) re-applies the pipeline decision.
+// yet focused. The click handler expands before the editor appears, and CSS
+// also exempts messages containing an editor (bulk/auto actions can collapse
+// during editing). Persistence is intentionally skipped: the expansion lasts
+// as long as the editor is open, and onMessageUpdated (MESSAGE_UPDATED fires
+// when the editor closes, both cancel and done) re-applies the pipeline decision.
 function handleEditClick(event) {
     const $message = $(event.target).closest('.mes');
     if ($message.length && $message.hasClass(collapsedClass)) {
@@ -293,8 +316,43 @@ export function onMessageUpdated(mesId) {
     if (!getSettings()?.isEnabled) return;
     const $message = $(`#chat .mes[mesid="${mesId}"]`);
     if ($message.length === 0 || $message.find('#curEditTextarea').length > 0) return;
-    const $arrow = ensureArrow($message);
-    applyCollapsedState($message, $arrow, shouldCollapseMessage($message[0], getCurrentChatId()));
+    processMessage($message[0], getCurrentChatId());
+}
+
+function refreshMessageById(mesId) {
+    const id = Number(mesId);
+    if (!Number.isInteger(id) || id < 0) return;
+    const node = document.querySelector(`#chat .mes[mesid="${id}"]`);
+    if (node) processMessage(node, getCurrentChatId());
+}
+
+function refreshAllMessages() {
+    if (!getSettings()?.isEnabled) return;
+    processMessages($('#chat .mes'), getCurrentChatId());
+}
+
+// ST renders a completed message (including the end of a stream, which never
+// fired childList mutations) and may have grown past the length/age rules.
+export function onMessageRendered(mesId) {
+    if (!getSettings()?.isEnabled) return;
+    if (getSettings().autoCollapseByAge) {
+        refreshAllMessages();
+        return;
+    }
+    refreshMessageById(mesId);
+}
+
+// Swiping swaps text and send_date in place; re-evaluate the active variant.
+export function onMessageSwiped(mesId) {
+    if (!getSettings()?.isEnabled) return;
+    refreshMessageById(mesId);
+}
+
+// Deleting shifts every following mesid, so with the age rule active the
+// distance-from-end decisions of all rendered messages can change.
+export function onMessageDeleted() {
+    if (!getSettings()?.isEnabled) return;
+    if (getSettings().autoCollapseByAge) refreshAllMessages();
 }
 
 /** Toggle a specific message by mesid. Used by /mc-toggle. */
@@ -321,15 +379,21 @@ export function onChatChanged() {
     if (!getSettings()?.isEnabled) return;
     const chatId = getCurrentChatId();
     if (chatId) {
-        // mesid → send_date can only be resolved with the chat loaded, so the
-        // lazy migration runs here. Fires once per chat: converted keys stop
-        // being "numeric".
-        const changed = migratePositionalKeysInPlace(
-            getSettings()?.collapsedMessages,
+        // mesid → message keys can only be resolved with the chat loaded, so
+        // the lazy migration runs here. Fires once per chat: converted keys
+        // stop being "numeric".
+        const settings = getSettings();
+        const collapsedChanged = migratePositionalKeysInPlace(
+            settings?.collapsedMessages,
             getCtx().chat,
             chatId,
         );
-        if (changed) saveSettings();
+        const expandedChanged = migratePositionalKeysInPlace(
+            settings?.manuallyExpandedMessages,
+            getCtx().chat,
+            chatId,
+        );
+        if (collapsedChanged || expandedChanged) saveSettings();
     }
 
     // The synchronous pass already covers every current .mes; drop the
@@ -364,34 +428,55 @@ export function onChatDeleted(chatId) {
     }
 }
 
+// Chat renamed (ST CHAT_RENAMED carries old/new names with .jsonl). Move the
+// stored per-chat state so manual collapse survives the rename.
+export function onChatRenamed({ oldFileName, newFileName } = {}) {
+    const stripExtension = (name) => String(name ?? '').replace(/\.jsonl$/, '');
+    const oldId = stripExtension(oldFileName);
+    const newId = stripExtension(newFileName);
+    if (!oldId || !newId || oldId === newId) return;
+
+    if (!migrateChatState(getSettings(), oldId, newId)) return;
+    saveSettings();
+    trace(`onChatRenamed: moved collapse state "${oldId}" → "${newId}"`);
+    if (getSettings()?.isEnabled && newId === getCurrentChatId()) onChatChanged();
+}
+
 // ── Teardown ──
 
-// Delegated document handlers for the collapse arrows and the ST edit button
-// (click + keyboard). Idempotent: .off(ns) before .on(ns). Called from init
-// and again on every master-toggle re-enable — destroy() wipes them via
-// $(document).off(ns), so binding only at init would leave arrow clicks dead
-// after off→on.
+let _chatAbort = null;
+
+// Arrow handlers live on #chat so the click bubbles to them before ST's
+// document-level `.mes` handlers (native delete mode selects a message on any
+// click inside it). The edit click stays delegated on document: ST must see it.
 export function bindArrowHandlers() {
-    $(document).off('click' + eventNamespace, '.' + arrowClass)
-               .on('click' + eventNamespace, '.' + arrowClass, handleArrowClick);
-    $(document).off('keydown' + eventNamespace, '.' + arrowClass)
-               .on('keydown' + eventNamespace, '.' + arrowClass, handleArrowKeydown);
     $(document).off('click' + eventNamespace, '.mes_edit')
                .on('click' + eventNamespace, '.mes_edit', handleEditClick);
+
+    _chatAbort?.abort();
+    _chatAbort = null;
+    const chat = document.getElementById('chat');
+    if (!chat) return;
+    _chatAbort = new AbortController();
+    const { signal } = _chatAbort;
+    chat.addEventListener('click', handleArrowClick, { signal });
+    chat.addEventListener('keydown', handleArrowKeydown, { signal });
 }
 
 // Removing the extension: strip arrows and expand everything. Collapsed state
 // is carried by the CSS class only (no inline display styles), so removing
 // the class is enough.
 function removeCollapseArrowsFromMessages() {
-    $('.' + collapsedClass).removeClass(collapsedClass);
+    $('.' + collapsedClass).removeClass(collapsedClass).removeClass(previewClass);
     $('.' + arrowClass).remove();
     stopObserver();
 }
 
-// Single cleanup point: observer, arrows, delegated document handlers. Used
-// by onDisable and by the master toggle.
+// Single cleanup point: observer, arrows, event handlers. Used by onDisable
+// and by the master toggle.
 export function destroy() {
     removeCollapseArrowsFromMessages();
+    _chatAbort?.abort();
+    _chatAbort = null;
     $(document).off(eventNamespace);
 }

@@ -5,21 +5,19 @@
  * everything), exposed to the settings panel buttons and the slash commands.
  */
 
-import { collapsedClass, getSettings, getCtx, saveSettings } from './core.js';
+import { collapsedClass, getSettings, getCtx, getCurrentChatId, saveSettings } from './core.js';
 import {
-    getStableMessageKey as getStableMessageKeyFromState,
+    getMessageKeys as getMessageKeysFromState,
+    getMessageKeysFromMessage,
+    isEligibleChatMessage,
     setMessagesBulkToggle as setMessagesBulkToggleInState,
     clearManualStateForChat,
 } from './state.js';
 import { tr } from './i18n.js';
-import { ensureArrow, applyCollapsedState, isMessageHiddenFromPrompt } from './collapse.js';
+import { ensureArrow, applyCollapsedState, isMessageHiddenFromPrompt, isMessageEligible } from './collapse.js';
 
-function getCurrentChatId() {
-    return getCtx().chatId ?? null;
-}
-
-function getStableMessageKey(mesElement) {
-    return getStableMessageKeyFromState(getCtx().chat, mesElement);
+function getMessageKeys(mesElement) {
+    return getMessageKeysFromState(getCtx().chat, mesElement);
 }
 
 // Master-toggle gate for the programmatic entry points (panel buttons are
@@ -37,7 +35,7 @@ function setHiddenMessagesCollapsed(collapsed) {
     // Scoped to #chat: ST keeps a .mes copy in #message_template (outside the
     // chat) that must not be processed or counted.
     const $hidden = $('#chat .mes').filter(function () {
-        return isMessageHiddenFromPrompt(this);
+        return isMessageEligible(this) && isMessageHiddenFromPrompt(this);
     });
     if ($hidden.length === 0) {
         toastr.info(tr(`No prompt-hidden messages to ${collapsed ? 'collapse' : 'expand'}.`, collapsed ? 'mc.toast.noHiddenCollapse' : 'mc.toast.noHiddenExpand'));
@@ -56,8 +54,7 @@ function setHiddenMessagesCollapsed(collapsed) {
         const chatId = getCurrentChatId();
         const keys = [];
         $hidden.each(function () {
-            const key = getStableMessageKey(this);
-            if (key) keys.push(key);
+            keys.push(...getMessageKeys(this));
         });
         if (chatId && keys.length > 0 && setMessagesBulkToggleInState(getSettings(), chatId, keys, collapsed)) {
             saveSettings();
@@ -97,7 +94,7 @@ function isMessageSender(mesElement, senderType) {
 
 function setMessagesBySenderCollapsed(senderType, collapsed) {
     const $matches = $('#chat .mes').filter(function () {
-        return isMessageSender(this, senderType);
+        return isMessageEligible(this) && isMessageSender(this, senderType);
     });
     if ($matches.length === 0) {
         toastr.info(tr('No messages from sender {sender}.', 'mc.toast.noSenderMessages', { sender: senderType }));
@@ -110,10 +107,7 @@ function setMessagesBySenderCollapsed(senderType, collapsed) {
     const keys = [];
     $matches.each(function () {
         applyCollapsedState($(this), ensureArrow($(this)), collapsed);
-        if (chatId) {
-            const key = getStableMessageKey(this);
-            if (key) keys.push(key);
-        }
+        keys.push(...getMessageKeys(this));
     });
 
     if (chatId && settings) {
@@ -155,7 +149,9 @@ export function handleExpandSystemClick()      { if (ensureEnabled()) setMessage
 
 export function handleExpandAllClick() {
     if (!ensureEnabled()) return;
-    const $collapsed = $('#chat .mes').filter('.' + collapsedClass);
+    const $collapsed = $('#chat .mes').filter(function () {
+        return isMessageEligible(this) && $(this).hasClass(collapsedClass);
+    });
     $collapsed.each(function () {
         applyCollapsedState($(this), ensureArrow($(this)), false);
     });
@@ -179,33 +175,38 @@ export function handleExpandAllClick() {
 export function handleCollapseAllClick() {
     if (!ensureEnabled()) return;
     const $messages = $('#chat .mes');
-    const collapsedMap = {};
     let changed = 0;
 
     $messages.each(function () {
+        if (!isMessageEligible(this)) return;
         const $message = $(this);
-        const wasCollapsed = $message.hasClass(collapsedClass);
-        if (!wasCollapsed) {
+        if (!$message.hasClass(collapsedClass)) {
             applyCollapsedState($message, ensureArrow($message), true);
             changed++;
-        }
-        // After the action every message is collapsed. Persist manual state
-        // by stable key. is_system messages join the map only while the
-        // auto-hidden rule is off (they are fully manual then — leaving them
-        // out would reopen them on the next render while everything else
-        // stays collapsed); with the rule on they are collapsed by the rule
-        // itself and stay out of the map.
-        if (!isMessageHiddenFromPrompt(this) || !getSettings().autoCollapseHidden) {
-            const key = getStableMessageKey(this);
-            if (key) collapsedMap[key] = true;
         }
     });
 
     const chatId = getCurrentChatId();
     if (chatId) {
         const settings = getSettings();
+        const chat = getCtx().chat;
         if (!settings.collapsedMessages) settings.collapsedMessages = {};
-        settings.collapsedMessages[chatId] = collapsedMap;
+        if (Array.isArray(chat)) {
+            // Build the persisted map from the whole chat, not just the
+            // rendered tail: chat_truncation only mounts the last N messages.
+            const collapsedMap = {};
+            for (const message of chat) {
+                if (!isEligibleChatMessage(message)) continue;
+                // is_system messages join the map only while the auto-hidden
+                // rule is off (they are fully manual then); with the rule on
+                // the pipeline collapses them itself and they stay out.
+                if (message?.is_system && settings.autoCollapseHidden) continue;
+                for (const key of getMessageKeysFromMessage(message)) {
+                    collapsedMap[key] = true;
+                }
+            }
+            settings.collapsedMessages[chatId] = collapsedMap;
+        }
         // Manual expansions are obsolete: everything is collapsed now.
         if (settings.manuallyExpandedMessages?.[chatId]) {
             delete settings.manuallyExpandedMessages[chatId];

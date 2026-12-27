@@ -9,8 +9,49 @@ import { MODULE_NAME, LEGACY_MODULE_NAME, getCtx, getSettings, saveSettings, tra
 import { migrateSettingsKey } from './src/state.js';
 import { tr } from './src/i18n.js';
 import { mountSettingsPanel, unmountSettingsPanel } from './src/settings.js';
-import { startObserver, onChatChanged, onChatDeleted, onMessageUpdated, bindArrowHandlers, destroy } from './src/collapse.js';
+import {
+    startObserver, onChatChanged, onChatDeleted, onChatRenamed,
+    onMessageUpdated, onMessageRendered, onMessageSwiped, onMessageDeleted,
+    bindArrowHandlers, destroy,
+} from './src/collapse.js';
 import { registerSlashCommands } from './src/slash-commands.js';
+
+const EVENT_BINDINGS = [
+    ['CHAT_CHANGED', onChatChanged],
+    ['CHAT_DELETED', onChatDeleted],
+    ['GROUP_CHAT_DELETED', onChatDeleted],
+    ['CHAT_RENAMED', onChatRenamed],
+    ['MESSAGE_UPDATED', onMessageUpdated],
+    ['MESSAGE_SWIPED', onMessageSwiped],
+    ['MESSAGE_DELETED', onMessageDeleted],
+    ['CHARACTER_MESSAGE_RENDERED', onMessageRendered],
+    ['USER_MESSAGE_RENDERED', onMessageRendered],
+];
+
+// removeListener-then-on guards against double subscription (ST's
+// EventEmitter has removeListener, no .off). Skip event names missing on older
+// ST builds.
+function bindEventHandlers() {
+    const { eventSource, event_types } = getCtx();
+    for (const [name, handler] of EVENT_BINDINGS) {
+        const type = event_types?.[name];
+        if (!type) continue;
+        eventSource.removeListener(type, handler);
+        eventSource.on(type, handler);
+    }
+}
+
+function unbindEventHandlers() {
+    try {
+        const { eventSource, event_types } = getCtx();
+        if (!eventSource || !event_types) return;
+        for (const [name, handler] of EVENT_BINDINGS) {
+            const type = event_types[name];
+            if (!type) continue;
+            eventSource.removeListener(type, handler);
+        }
+    } catch { /* context gone — nothing to unsubscribe */ }
+}
 
 // ── Lifecycle Hooks ──
 
@@ -45,19 +86,7 @@ async function init() {
     }
 
     bindArrowHandlers();
-
-    // Event-driven init / chat switch, and state cleanup on chat deletion.
-    // removeListener-then-on guards against double subscription (ST's
-    // EventEmitter has removeListener, no .off).
-    const { eventSource, event_types } = getCtx();
-    eventSource.removeListener(event_types.CHAT_CHANGED, onChatChanged);
-    eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
-    eventSource.removeListener(event_types.CHAT_DELETED, onChatDeleted);
-    eventSource.on(event_types.CHAT_DELETED, onChatDeleted);
-    // Editor close hook: re-applies the collapse decision after the message
-    // was auto-expanded for editing (see handleEditClick in collapse.js).
-    eventSource.removeListener(event_types.MESSAGE_UPDATED, onMessageUpdated);
-    eventSource.on(event_types.MESSAGE_UPDATED, onMessageUpdated);
+    bindEventHandlers();
 
     registerSlashCommands();
 }
@@ -65,12 +94,7 @@ async function init() {
 // Full teardown: runtime, panel, event subscriptions. Slash commands stay
 // registered (once per page load, no-op while disabled).
 function cleanup() {
-    try {
-        const { eventSource, event_types } = getCtx();
-        eventSource?.removeListener(event_types.CHAT_CHANGED, onChatChanged);
-        eventSource?.removeListener(event_types.CHAT_DELETED, onChatDeleted);
-        eventSource?.removeListener(event_types.MESSAGE_UPDATED, onMessageUpdated);
-    } catch { /* context gone — nothing to unsubscribe */ }
+    unbindEventHandlers();
     destroy();
     unmountSettingsPanel();
     _initPromise = null;

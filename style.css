@@ -54,23 +54,27 @@
    way when a message has no reasoning (.mes:not(.reasoning)
    .mes_reasoning_details), so this cannot conflict with ST's own control.
    .mes_media_wrapper / .mes_file_wrapper hold attached media and files
-   (appendMediaToMessage); .mes_bias holds the per-message /bias display.
+   (appendMediaToMessage); .mes_bias holds the per-message /bias display;
+   .mes_swipe_tool_calls holds tool calls rendered inside swipe history.
    Hiding is display-only: the [open] attribute on the reasoning details,
    media playback state and event handlers all survive, so expanding
-   restores everything exactly as it was. */
-.message-collapser-message-collapsed .mes_text,
-.message-collapser-message-collapsed .TH-streaming,
-.message-collapser-message-collapsed .mes_reasoning_details,
-.message-collapser-message-collapsed .mes_media_wrapper,
-.message-collapser-message-collapsed .mes_file_wrapper,
-.message-collapser-message-collapsed .mes_bias {
+   restores everything exactly as it was.
+   Messages with an open editor are exempt so bulk/auto actions cannot hide
+   the textarea while it has focus. */
+.message-collapser-message-collapsed:not(:has(.edit_textarea, .reasoning_edit_textarea)) .mes_text,
+.message-collapser-message-collapsed:not(:has(.edit_textarea, .reasoning_edit_textarea)) .TH-streaming,
+.message-collapser-message-collapsed:not(:has(.edit_textarea, .reasoning_edit_textarea)) .mes_reasoning_details,
+.message-collapser-message-collapsed:not(:has(.edit_textarea, .reasoning_edit_textarea)) .mes_swipe_tool_calls,
+.message-collapser-message-collapsed:not(:has(.edit_textarea, .reasoning_edit_textarea)) .mes_media_wrapper,
+.message-collapser-message-collapsed:not(:has(.edit_textarea, .reasoning_edit_textarea)) .mes_file_wrapper,
+.message-collapser-message-collapsed:not(:has(.edit_textarea, .reasoning_edit_textarea)) .mes_bias {
     display: none !important;
 }
 
 /* Preview mode: show the first N lines instead of hiding completely.
    The line count is driven by --mc-preview-lines, set via inline style on
    :root from the previewLines setting. */
-.message-collapser-message-collapsed.message-collapser-preview .mes_text {
+.message-collapser-message-collapsed.message-collapser-preview:not(:has(.edit_textarea, .reasoning_edit_textarea)) .mes_text {
     display: -webkit-box !important;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: var(--mc-preview-lines, 2);
@@ -79,7 +83,7 @@
 }
 
 /* Visual "collapsed" indicator over the clipped text */
-.message-collapser-message-collapsed.message-collapser-preview .mes_text::after {
+.message-collapser-message-collapsed.message-collapser-preview:not(:has(.edit_textarea, .reasoning_edit_textarea)) .mes_text::after {
     content: '…';
     display: inline;
     padding-left: 0.25em;
